@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ultimate Coop Clicker - Keyboard Control</title>
+    <style>
+        :root {
+            --primary: #f1c40f;
+            --danger: #e74c3c;
+            --bg: #1a1a2e;
+            --panel: #16213e;
+            --text: #ffffff;
+            --neon: #00ff00;
+        }
+
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            display: grid;
+            grid-template-columns: 260px 1fr 340px;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        #leaderboard, #shop {
+            background: var(--panel);
+            padding: 20px;
+            border: 1px solid #0f3460;
+            overflow-y: auto;
+        }
+
+        .player-card {
+            background: #0f3460;
+            padding: 12px;
+            border-radius: 10px;
+            margin-bottom: 10px;
+            border-left: 4px solid var(--primary);
+        }
+
+        #game-area {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+        }
+
+        #cookie {
+            width: 240px;
+            cursor: pointer;
+            transition: transform 0.05s;
+        }
+
+        #cookie:active { transform: scale(0.9); }
+        .big-cookies { font-size: 56px; color: var(--primary); font-weight: 900; }
+
+        /* --- SHOP STYLES --- */
+        .shop-item {
+            background: #0f3460;
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 10px;
+            cursor: pointer;
+            border: 2px solid transparent;
+            transition: all 0.2s;
+        }
+        
+        /* Visueller Fokus für Pfeiltasten-Steuerung */
+        .shop-item.selected {
+            border-color: var(--primary);
+            box-shadow: 0 0 15px rgba(241, 196, 15, 0.4);
+            transform: scale(1.02);
+            background: #1f4068;
+        }
+
+        .shop-item.disabled { opacity: 0.3; cursor: not-allowed; }
+
+        .remote-cursor {
+            position: absolute;
+            width: 32px; height: 32px;
+            pointer-events: none;
+            z-index: 9999;
+        }
+
+        .cursor-img { width: 24px; height: 24px; }
+        .effect-bunt { animation: rainbow-anim 2s infinite linear; }
+        .effect-neon { filter: drop-shadow(0 0 8px var(--neon)) brightness(1.5); }
+        @keyframes rainbow-anim {
+            0% { filter: hue-rotate(0deg); }
+            100% { filter: hue-rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="leaderboard">
+        <h2>Team</h2>
+        <div id="player-list"></div>
+    </div>
+
+    <div id="game-area">
+        <div id="block-overlay" style="display:none; position:absolute; color:red; font-size:40px; font-weight:bold; z-index:100;">GEBLOCKT!</div>
+        <div class="stats-main" style="text-align:center; margin-bottom:30px;">
+            <div class="big-cookies" id="cookie-count">0</div>
+            <div>Power: <span id="cps-display">0</span>/s</div>
+            <div style="font-size: 12px; margin-top: 10px; opacity: 0.5;">Steuerung: Pfeiltasten & Enter</div>
+        </div>
+        <img id="cookie" src="https://cdn-icons-png.flaticon.com/512/548/548427.png" alt="Cookie">
+    </div>
+
+    <div id="shop">
+        <h2>Shop</h2>
+        <div id="all-shop-items">
+            <div id="building-list"></div>
+            <h3>Sabotage</h3>
+            <div class="shop-item clickable-item" id="btn-block" data-cost="250">Gegner blockieren (250 🍪)</div>
+            <h3>Styles</h3>
+            <div class="shop-item clickable-item" id="buy-bunt" data-cost="500">Regenbogen Cursor (500 🍪)</div>
+            <div class="shop-item clickable-item" id="buy-neon" data-cost="1000">Neon Cursor (1000 🍪)</div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/12.8.0/firebase-app.js";
+        import { getDatabase, ref, set, update, onValue, onDisconnect } from "https://www.gstatic.com/firebasejs/12.8.0/firebase-database.js";
+
+        const firebaseConfig = {
+            apiKey: "AiZySDmkF1GTHSuqR1YAgngU24WEad0TsXRCH4",
+            authDomain: "coopcookieklicker.firebaseapp.com",
+            databaseURL: "https://coopcookieklicker-default-rtdb.europe-west1.firebasedatabase.app",
+            projectId: "coopcookieklicker",
+            storageBucket: "coopcookieklicker.firebasestorage.app",
+            messagingSenderId: "494569079102",
+            appId: "1:494569079102:web:95e90e08d6633bd290ac6f"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getDatabase(app);
+        const myId = "p_" + Math.random().toString(36).substr(2, 5);
+        const playerName = prompt("Name:", "Spieler") || "Bäcker";
+
+        let cookies = 0;
+        let cps = 0;
+        let myStyle = "none";
+        let isBlocked = false;
+        let selectedIndex = 0;
+
+        const buildings = [
+            { name: 'Finger', cost: 15, power: 0.5, count: 0 },
+            { name: 'Oma', cost: 100, power: 4, count: 0 },
+            { name: 'Farm', cost: 500, power: 12, count: 0 }
+        ];
+
+        const playerRef = ref(db, 'players/' + myId);
+
+        function sync() {
+            update(playerRef, { name: playerName, cookies: Math.floor(cookies), cps: cps, style: myStyle, isBlocked: isBlocked });
+        }
+
+        // --- TASTATUR STEUERUNG ---
+        window.addEventListener('keydown', (e) => {
+            const items = document.querySelectorAll('.clickable-item');
+            if (e.key === "ArrowDown") {
+                selectedIndex = (selectedIndex + 1) % items.length;
+                updateFocus();
+            } else if (e.key === "ArrowUp") {
+                selectedIndex = (selectedIndex - 1 + items.length) % items.length;
+                updateFocus();
+            } else if (e.key === "Enter") {
+                items[selectedIndex].click();
+            }
+        });
+
+        function updateFocus() {
+            const items = document.querySelectorAll('.clickable-item');
+            items.forEach((item, i) => {
+                item.classList.toggle('selected', i === selectedIndex);
+            });
+            // Automatisches Scrollen im Shop, wenn Fokus außerhalb des Bildschirms
+            items[selectedIndex].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        document.getElementById('cookie').onclick = () => {
+            if(isBlocked) return;
+            cookies++;
+            updateUI();
+            sync();
+        };
+
+        // Kauf-Logik für Styles
+        document.getElementById('buy-bunt').onclick = () => { if(cookies >= 500) { cookies -= 500; myStyle = "bunt"; updateUI(); sync(); } };
+        document.getElementById('buy-neon').onclick = () => { if(cookies >= 1000) { cookies -= 1000; myStyle = "neon"; updateUI(); sync(); } };
+        document.getElementById('btn-block').onclick = () => {
+            if(cookies >= 250) {
+                cookies -= 250;
+                onValue(ref(db, 'players'), (snap) => {
+                    const players = snap.val();
+                    for(let id in players) if(id !== myId) update(ref(db, 'players/' + id), { isBlocked: true });
+                }, { onlyOnce: true });
+                updateUI(); sync();
+            }
+        };
+
+        function updateUI() {
+            document.getElementById('cookie-count').innerText = Math.floor(cookies).toLocaleString();
+            document.getElementById('cps-display').innerText = cps.toFixed(1);
+            
+            const bDiv = document.getElementById('building-list');
+            bDiv.innerHTML = '';
+            buildings.forEach((b, i) => {
+                const btn = document.createElement('div');
+                btn.className = `shop-item clickable-item ${cookies < b.cost ? 'disabled' : ''}`;
+                btn.innerHTML = `<strong>${b.name} (${b.count})</strong><br>${b.cost} 🍪`;
+                btn.onclick = () => {
+                    if(cookies >= b.cost) {
+                        cookies -= b.cost; b.count++; cps += b.power; b.cost = Math.floor(b.cost * 1.5);
+                        updateUI(); sync();
+                    }
+                };
+                bDiv.appendChild(btn);
+            });
+            updateFocus(); // Fokus nach UI-Update beibehalten
+        }
+
+        onValue(ref(db, 'players'), (snap) => {
+            const players = snap.val();
+            const list = document.getElementById('player-list');
+            list.innerHTML = '';
+            for (let id in players) {
+                const p = players[id];
+                if(id === myId && p.isBlocked && !isBlocked) {
+                    isBlocked = true;
+                    document.getElementById('cookie').classList.add('blocked');
+                    document.getElementById('block-overlay').style.display = 'block';
+                    setTimeout(() => {
+                        isBlocked = false;
+                        document.getElementById('cookie').classList.remove('blocked');
+                        document.getElementById('block-overlay').style.display = 'none';
+                        update(playerRef, { isBlocked: false });
+                    }, 10000);
+                }
+                list.innerHTML += `<div class="player-card"><strong>${p.name}</strong><br>${p.cookies} 🍪</div>`;
+                if (id !== myId && p.x) {
+                    let c = document.getElementById('cur_' + id);
+                    if(!c) {
+                        c = document.createElement('div');
+                        c.id = 'cur_' + id;
+                        c.className = 'remote-cursor';
+                        c.innerHTML = `<img class="cursor-img" src="https://cdn-icons-png.flaticon.com/512/1085/1085682.png"><span>${p.name}</span>`;
+                        document.body.appendChild(c);
+                    }
+                    const img = c.querySelector('.cursor-img');
+                    img.className = 'cursor-img';
+                    if(p.style === "bunt") img.classList.add('effect-bunt');
+                    if(p.style === "neon") img.classList.add('effect-neon');
+                    c.style.left = p.x + 'px';
+                    c.style.top = p.y + 'px';
+                }
+            }
+        });
+
+        document.onmousemove = (e) => update(playerRef, { x: e.clientX, y: e.clientY });
+        onDisconnect(playerRef).remove();
+        setInterval(() => { if(cps > 0) { cookies += (cps/10); updateUI(); } }, 100);
+        updateUI();
+    </script>
+</body>
+</html>
